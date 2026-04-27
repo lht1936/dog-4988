@@ -1,0 +1,5 @@
+flask
+flask-cors
+akshare
+pandas
+python-dateutil

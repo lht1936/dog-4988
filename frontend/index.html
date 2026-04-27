@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A股ETF溢价率排行</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+        
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 30px;
+        }
+        
+        .header h1 {
+            font-size: 2.5rem;
+            font-weight: 700;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.2);
+        }
+        
+        .header .subtitle {
+            font-size: 1.1rem;
+            opacity: 0.9;
+        }
+        
+        .header .update-time {
+            font-size: 0.9rem;
+            opacity: 0.8;
+            margin-top: 10px;
+        }
+        
+        .refresh-btn {
+            background: rgba(255,255,255,0.2);
+            border: none;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 0.95rem;
+            transition: all 0.3s ease;
+            margin-top: 15px;
+        }
+        
+        .refresh-btn:hover {
+            background: rgba(255,255,255,0.3);
+            transform: translateY(-2px);
+        }
+        
+        .refresh-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+        
+        .main-content {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 25px;
+            margin-bottom: 30px;
+        }
+        
+        .card {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+            padding: 25px;
+            overflow: hidden;
+        }
+        
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        
+        .card-title {
+            font-size: 1.3rem;
+            font-weight: 600;
+            color: #333;
+        }
+        
+        .etf-list {
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        
+        .etf-item {
+            display: flex;
+            align-items: center;
+            padding: 15px;
+            border-radius: 12px;
+            margin-bottom: 10px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            border: 2px solid transparent;
+        }
+        
+        .etf-item:hover {
+            background: #f8f9fa;
+            transform: translateX(5px);
+        }
+        
+        .etf-item.selected {
+            background: linear-gradient(135deg, rgba(102,126,234,0.1) 0%, rgba(118,75,162,0.1) 100%);
+            border-color: #667eea;
+        }
+        
+        .rank-badge {
+            width: 35px;
+            height: 35px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 1rem;
+            margin-right: 15px;
+            flex-shrink: 0;
+        }
+        
+        .rank-1 { background: linear-gradient(135deg, #FFD700 0%, #FFA500 100%); color: white; }
+        .rank-2 { background: linear-gradient(135deg, #C0C0C0 0%, #A9A9A9 100%); color: white; }
+        .rank-3 { background: linear-gradient(135deg, #CD7F32 0%, #8B4513 100%); color: white; }
+        .rank-other { background: #e9ecef; color: #495057; }
+        
+        .etf-info {
+            flex: 1;
+        }
+        
+        .etf-code-name {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 5px;
+        }
+        
+        .etf-code {
+            font-weight: 600;
+            color: #333;
+            font-size: 1rem;
+        }
+        
+        .etf-name {
+            color: #666;
+            font-size: 0.9rem;
+        }
+        
+        .etf-metrics {
+            display: flex;
+            gap: 20px;
+        }
+        
+        .metric {
+            display: flex;
+            flex-direction: column;
+        }
+        
+        .metric-label {
+            font-size: 0.75rem;
+            color: #999;
+            margin-bottom: 2px;
+        }
+        
+        .metric-value {
+            font-weight: 600;
+            font-size: 0.95rem;
+        }
+        
+        .metric-value.positive {
+            color: #e53935;
+        }
+        
+        .metric-value.negative {
+            color: #43a047;
+        }
+        
+        .premium-rate {
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+        
+        .premium-high {
+            background: rgba(229, 57, 53, 0.1);
+            color: #e53935;
+        }
+        
+        .premium-low {
+            background: rgba(67, 160, 71, 0.1);
+            color: #43a047;
+        }
+        
+        .chart-container {
+            position: relative;
+            height: 400px;
+        }
+        
+        .detail-section {
+            grid-column: 1 / -1;
+        }
+        
+        .detail-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        
+        .selected-etf-info {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        
+        .selected-etf-code {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #667eea;
+        }
+        
+        .selected-etf-name {
+            font-size: 1.1rem;
+            color: #666;
+        }
+        
+        .time-range-selector {
+            display: flex;
+            gap: 10px;
+        }
+        
+        .time-btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 20px;
+            background: #e9ecef;
+            color: #666;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            font-size: 0.9rem;
+        }
+        
+        .time-btn.active {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        
+        .time-btn:hover {
+            background: #dee2e6;
+        }
+        
+        .time-btn.active:hover {
+            background: linear-gradient(135deg, #5a6fd6 0%, #6a4190 100%);
+        }
+        
+        .loading {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 200px;
+            color: #666;
+        }
+        
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid #e9ecef;
+            border-top-color: #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 15px;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        
+        .no-data {
+            text-align: center;
+            color: #999;
+            padding: 40px;
+        }
+        
+        .no-data-icon {
+            font-size: 3rem;
+            margin-bottom: 15px;
+        }
+        
+        @media (max-width: 1024px) {
+            .main-content {
+                grid-template-columns: 1fr;
+            }
+        }
+        
+        @media (max-width: 768px) {
+            body {
+                padding: 10px;
+            }
+            
+            .header h1 {
+                font-size: 1.8rem;
+            }
+            
+            .card {
+                padding: 15px;
+            }
+            
+            .etf-metrics {
+                flex-direction: column;
+                gap: 5px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>A股ETF溢价率排行</h1>
+            <p class="subtitle">实时追踪场内ETF溢价率，发现投资机会</p>
+            <p class="update-time" id="updateTime">数据更新中...</p>
+            <button class="refresh-btn" id="refreshBtn" onclick="refreshData()">
+                🔄 刷新数据
+            </button>
+        </div>
+        
+        <div class="main-content">
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="card-title">🏆 溢价率排行 TOP 10</h2>
+                </div>
+                <div class="etf-list" id="etfList">
+                    <div class="loading">
+                        <div class="spinner"></div>
+                        <span>加载中...</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="card-title">📊 溢价率分布图</h2>
+                </div>
+                <div class="chart-container">
+                    <canvas id="premiumChart"></canvas>
+                </div>
+            </div>
+        </div>
+        
+        <div class="card detail-section" id="detailSection" style="display: none;">
+            <div class="detail-header">
+                <div class="selected-etf-info">
+                    <span class="selected-etf-code" id="selectedCode">-</span>
+                    <span class="selected-etf-name" id="selectedName">-</span>
+                </div>
+                <div class="time-range-selector">
+                    <button class="time-btn active" data-days="7" onclick="changeTimeRange(7)">近7天</button>
+                    <button class="time-btn" data-days="14" onclick="changeTimeRange(14)">近14天</button>
+                    <button class="time-btn" data-days="30" onclick="changeTimeRange(30)">近30天</button>
+                </div>
+            </div>
+            <div class="chart-container">
+                <canvas id="historicalChart"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        const API_BASE = 'http://localhost:5001/api';
+        let etfData = [];
+        let selectedETF = null;
+        let currentDays = 7;
+        let premiumChart = null;
+        let historicalChart = null;
+        
+        async function fetchETFTop() {
+            try {
+                const response = await fetch(`${API_BASE}/etf/top`);
+                const result = await response.json();
+                if (result.success) {
+                    etfData = result.data;
+                    document.getElementById('updateTime').textContent = `数据更新时间: ${result.update_time}`;
+                    renderETFList();
+                    renderPremiumChart();
+                }
+            } catch (error) {
+                console.error('获取ETF数据失败:', error);
+                renderMockData();
+            }
+        }
+        
+        function renderMockData() {
+            etfData = [
+                { code: '510050', name: '上证50ETF', premium_rate: 1.25, change: 0.5, latest_price: 2.856, nav: 2.820 },
+                { code: '510300', name: '沪深300ETF', premium_rate: 0.98, change: -0.3, latest_price: 4.123, nav: 4.083 },
+                { code: '510500', name: '中证500ETF', premium_rate: 0.85, change: 1.2, latest_price: 5.678, nav: 5.630 },
+                { code: '159915', name: '创业板ETF', premium_rate: 0.72, change: -0.8, latest_price: 2.345, nav: 2.328 },
+                { code: '512880', name: '证券ETF', premium_rate: 0.65, change: 2.1, latest_price: 1.234, nav: 1.226 },
+                { code: '512000', name: '券商ETF', premium_rate: 0.58, change: -1.5, latest_price: 0.987, nav: 0.981 },
+                { code: '515050', name: '5GETF', premium_rate: 0.45, change: 0.8, latest_price: 1.456, nav: 1.450 },
+                { code: '512760', name: '半导体ETF', premium_rate: 0.38, change: -0.2, latest_price: 1.123, nav: 1.119 },
+                { code: '159766', name: '旅游ETF', premium_rate: 0.32, change: 1.5, latest_price: 1.567, nav: 1.562 },
+                { code: '512690', name: '酒ETF', premium_rate: 0.25, change: -0.6, latest_price: 0.876, nav: 0.874 }
+            ];
+            document.getElementById('updateTime').textContent = `数据更新时间: ${new Date().toLocaleString('zh-CN')} (模拟数据)`;
+            renderETFList();
+            renderPremiumChart();
+        }
+        
+        function renderETFList() {
+            const container = document.getElementById('etfList');
+            
+            if (etfData.length === 0) {
+                container.innerHTML = `
+                    <div class="no-data">
+                        <div class="no-data-icon">📭</div>
+                        <p>暂无数据</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            container.innerHTML = etfData.map((etf, index) => {
+                const rank = index + 1;
+                const rankClass = rank <= 3 ? `rank-${rank}` : 'rank-other';
+                const changeClass = etf.change >= 0 ? 'positive' : 'negative';
+                const premiumClass = etf.premium_rate >= 0 ? 'premium-high' : 'premium-low';
+                const selectedClass = selectedETF && selectedETF.code === etf.code ? 'selected' : '';
+                
+                return `
+                    <div class="etf-item ${selectedClass}" onclick="selectETF('${etf.code}')">
+                        <div class="rank-badge ${rankClass}">${rank}</div>
+                        <div class="etf-info">
+                            <div class="etf-code-name">
+                                <span class="etf-code">${etf.code}</span>
+                                <span class="etf-name">${etf.name}</span>
+                            </div>
+                            <div class="etf-metrics">
+                                <div class="metric">
+                                    <span class="metric-label">最新价</span>
+                                    <span class="metric-value">${etf.latest_price}</span>
+                                </div>
+                                <div class="metric">
+                                    <span class="metric-label">涨跌幅</span>
+                                    <span class="metric-value ${changeClass}">${etf.change >= 0 ? '+' : ''}${etf.change}%</span>
+                                </div>
+                                <div class="metric">
+                                    <span class="metric-label">净值</span>
+                                    <span class="metric-value">${etf.nav}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="premium-rate ${premiumClass}">
+                            ${etf.premium_rate >= 0 ? '+' : ''}${etf.premium_rate.toFixed(2)}%
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+        
+        function renderPremiumChart() {
+            const ctx = document.getElementById('premiumChart').getContext('2d');
+            
+            if (premiumChart) {
+                premiumChart.destroy();
+            }
+            
+            const labels = etfData.map(etf => etf.code);
+            const data = etfData.map(etf => etf.premium_rate);
+            const backgroundColors = data.map(value => {
+                if (value >= 1) return 'rgba(229, 57, 53, 0.8)';
+                if (value >= 0.5) return 'rgba(255, 152, 0, 0.8)';
+                if (value >= 0) return 'rgba(76, 175, 80, 0.8)';
+                return 'rgba(33, 150, 243, 0.8)';
+            });
+            
+            premiumChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: '溢价率 (%)',
+                        data: data,
+                        backgroundColor: backgroundColors,
+                        borderColor: backgroundColors.map(c => c.replace('0.8', '1')),
+                        borderWidth: 1,
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    indexAxis: 'y',
+                    plugins: {
+                        legend: {
+                            display: false
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    const etf = etfData[context.dataIndex];
+                                    return [
+                                        `溢价率: ${context.raw.toFixed(2)}%`,
+                                        `名称: ${etf.name}`,
+                                        `最新价: ${etf.latest_price}`,
+                                        `涨跌幅: ${etf.change >= 0 ? '+' : ''}${etf.change}%`
+                                    ];
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            beginAtZero: true,
+                            grid: {
+                                color: 'rgba(0,0,0,0.05)'
+                            },
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        },
+                        y: {
+                            grid: {
+                                display: false
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        
+        async function selectETF(code) {
+            selectedETF = etfData.find(etf => etf.code === code);
+            renderETFList();
+            
+            if (selectedETF) {
+                document.getElementById('detailSection').style.display = 'block';
+                document.getElementById('selectedCode').textContent = selectedETF.code;
+                document.getElementById('selectedName').textContent = selectedETF.name;
+                
+                await fetchHistoricalData(code, currentDays);
+            }
+        }
+        
+        async function fetchHistoricalData(code, days) {
+            try {
+                const response = await fetch(`${API_BASE}/etf/historical/${code}?days=${days}`);
+                const result = await response.json();
+                if (result.success) {
+                    renderHistoricalChart(result.data, code);
+                }
+            } catch (error) {
+                console.error('获取历史数据失败:', error);
+                renderMockHistoricalData(code, days);
+            }
+        }
+        
+        function renderMockHistoricalData(code, days) {
+            const historicalData = [];
+            const endDate = new Date();
+            
+            for (let i = days - 1; i >= 0; i--) {
+                const date = new Date(endDate);
+                date.setDate(date.getDate() - i);
+                
+                const basePrice = 2.8 + (Math.random() - 0.5) * 0.1;
+                const nav = basePrice * (1 + (Math.random() - 0.5) * 0.01);
+                const premiumRate = ((basePrice - nav) / nav) * 100;
+                
+                historicalData.push({
+                    date: date.toISOString().split('T')[0],
+                    close: parseFloat(basePrice.toFixed(4)),
+                    nav: parseFloat(nav.toFixed(4)),
+                    premium_rate: parseFloat(premiumRate.toFixed(4))
+                });
+            }
+            
+            renderHistoricalChart(historicalData, code);
+        }
+        
+        function renderHistoricalChart(data, code) {
+            const ctx = document.getElementById('historicalChart').getContext('2d');
+            
+            if (historicalChart) {
+                historicalChart.destroy();
+            }
+            
+            const labels = data.map(d => d.date);
+            const premiumRates = data.map(d => d.premium_rate);
+            const prices = data.map(d => d.close);
+            const navs = data.map(d => d.nav);
+            
+            historicalChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: labels,
+                    datasets: [
+                        {
+                            label: '溢价率 (%)',
+                            data: premiumRates,
+                            borderColor: '#667eea',
+                            backgroundColor: 'rgba(102, 126, 234, 0.1)',
+                            borderWidth: 2,
+                            fill: true,
+                            tension: 0.4,
+                            yAxisID: 'y'
+                        },
+                        {
+                            label: '价格',
+                            data: prices,
+                            borderColor: '#e53935',
+                            backgroundColor: 'transparent',
+                            borderWidth: 2,
+                            fill: false,
+                            tension: 0.4,
+                            yAxisID: 'y1',
+                            pointRadius: 3
+                        },
+                        {
+                            label: '净值',
+                            data: navs,
+                            borderColor: '#43a047',
+                            backgroundColor: 'transparent',
+                            borderWidth: 2,
+                            fill: false,
+                            tension: 0.4,
+                            yAxisID: 'y1',
+                            pointRadius: 3
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false
+                    },
+                    plugins: {
+                        legend: {
+                            position: 'top',
+                            labels: {
+                                usePointStyle: true,
+                                padding: 20
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.dataset.yAxisID === 'y') {
+                                        label += context.raw.toFixed(2) + '%';
+                                    } else {
+                                        label += context.raw.toFixed(4);
+                                    }
+                                    return label;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            grid: {
+                                color: 'rgba(0,0,0,0.05)'
+                            }
+                        },
+                        y: {
+                            type: 'linear',
+                            display: true,
+                            position: 'left',
+                            title: {
+                                display: true,
+                                text: '溢价率 (%)'
+                            },
+                            grid: {
+                                color: 'rgba(102, 126, 234, 0.1)'
+                            }
+                        },
+                        y1: {
+                            type: 'linear',
+                            display: true,
+                            position: 'right',
+                            title: {
+                                display: true,
+                                text: '价格/净值'
+                            },
+                            grid: {
+                                drawOnChartArea: false
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        
+        async function changeTimeRange(days) {
+            currentDays = days;
+            
+            document.querySelectorAll('.time-btn').forEach(btn => {
+                btn.classList.toggle('active', parseInt(btn.dataset.days) === days);
+            });
+            
+            if (selectedETF) {
+                await fetchHistoricalData(selectedETF.code, days);
+            }
+        }
+        
+        async function refreshData() {
+            const btn = document.getElementById('refreshBtn');
+            btn.disabled = true;
+            btn.textContent = '🔄 刷新中...';
+            
+            try {
+                await fetch(`${API_BASE}/etf/refresh`, { method: 'POST' });
+            } catch (error) {
+                console.log('刷新API调用失败，使用模拟数据');
+            }
+            
+            await fetchETFTop();
+            
+            btn.disabled = false;
+            btn.textContent = '🔄 刷新数据';
+        }
+        
+        document.addEventListener('DOMContentLoaded', function() {
+            fetchETFTop();
+        });
+    </script>
+</body>
+</html>
