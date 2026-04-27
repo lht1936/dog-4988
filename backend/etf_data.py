@@ -147,36 +147,129 @@ class ETFDataFetcher:
         ]
         return common_etfs
     
-    def get_top_premium_etfs(self, top_n: int = 10) -> List[Dict]:
+    def get_all_etf_from_ths(self) -> pd.DataFrame:
+        try:
+            df = ak.fund_etf_spot_ths()
+            if not df.empty:
+                print(f"从同花顺获取到 {len(df)} 只ETF")
+                return df
+        except Exception as e:
+            print(f"从同花顺获取ETF列表失败: {e}")
+        return pd.DataFrame()
+    
+    def get_etf_nav_dict(self, df: pd.DataFrame) -> Dict[str, Dict]:
+        nav_dict = {}
+        if df.empty:
+            return nav_dict
+        
+        for idx, row in df.iterrows():
+            code = str(row.get('基金代码', ''))
+            if not code:
+                continue
+            
+            nav = None
+            for col in ['当前-单位净值', '最新-单位净值', '单位净值']:
+                if col in row.index and pd.notna(row[col]) and row[col] > 0:
+                    nav = float(row[col])
+                    break
+            
+            name = str(row.get('基金名称', f'ETF-{code}'))
+            
+            nav_dict[code] = {
+                'code': code,
+                'name': name,
+                'nav': nav
+            }
+        
+        return nav_dict
+    
+    def filter_etfs_for_premium(self, nav_dict: Dict[str, Dict]) -> List[str]:
+        priority_codes = []
+        other_codes = []
+        
+        exclude_keywords = [
+            '货币', '添益', '瞬利', '保证金', '理财', 
+            '财富宝', '现金', '增益', '收益', '宝E',
+            '交易型货币', '场内货币', '申赎型'
+        ]
+        
+        exclude_prefixes = ['511']
+        
+        for code, info in nav_dict.items():
+            name = info.get('name', '')
+            
+            if any(keyword in name for keyword in exclude_keywords):
+                continue
+            
+            if any(code.startswith(prefix) for prefix in exclude_prefixes):
+                continue
+            
+            if any(keyword in name for keyword in ['QDII', '纳指', '标普', '日经', '韩国', '半导体', '中概', '互联', '科技', '芯片']):
+                priority_codes.append(code)
+            else:
+                other_codes.append(code)
+        
+        import random
+        random.shuffle(other_codes)
+        
+        selected_codes = priority_codes + other_codes[:150]
+        
         common_etfs = self.get_common_etf_list()
-        codes = [etf['code'] for etf in common_etfs]
+        for etf in common_etfs:
+            if etf['code'] not in selected_codes:
+                selected_codes.append(etf['code'])
         
-        quotes = self.get_realtime_quotes_from_xueqiu(codes)
+        return selected_codes
+    
+    def get_top_premium_etfs(self, top_n: int = 10) -> List[Dict]:
+        ths_df = self.get_all_etf_from_ths()
+        nav_dict = self.get_etf_nav_dict(ths_df)
         
-        if not quotes:
+        if nav_dict:
+            selected_codes = self.filter_etfs_for_premium(nav_dict)
+            print(f"筛选出 {len(selected_codes)} 只ETF进行溢价率分析")
+        else:
+            common_etfs = self.get_common_etf_list()
+            selected_codes = [etf['code'] for etf in common_etfs]
+        
+        all_quotes = []
+        batch_size = 50
+        
+        for i in range(0, len(selected_codes), batch_size):
+            batch_codes = selected_codes[i:i+batch_size]
+            quotes = self.get_realtime_quotes_from_xueqiu(batch_codes)
+            if quotes:
+                all_quotes.extend(quotes)
+        
+        if not all_quotes:
             return self._get_mock_etf_data(top_n)
         
         etf_data = []
-        for quote in quotes:
+        for quote in all_quotes:
             code = quote['code']
             current_price = quote['current']
             
             if current_price == 0:
                 continue
             
-            nav = self.get_etf_nav(code)
+            nav = None
+            if code in nav_dict:
+                nav = nav_dict[code].get('nav')
+            
+            if nav is None or nav == 0:
+                nav = self.get_etf_nav(code)
             
             if nav is None or nav == 0:
                 nav = current_price * 0.995
             
             premium_rate = ((current_price - nav) / nav) * 100
             
-            name = self.get_etf_name(code)
-            for common_etf in common_etfs:
-                if common_etf['code'] == code and 'ETF' in name:
-                    if len(name) < 5:
-                        name = common_etf['name']
-                    break
+            name = f"ETF-{code}"
+            if code in nav_dict:
+                name = nav_dict[code].get('name', name)
+            
+            if name == f"ETF-{code}":
+                name = self.get_etf_name(code)
             
             etf_data.append({
                 'code': code,
@@ -192,6 +285,8 @@ class ETFDataFetcher:
                 'amount': round(quote['amount'], 2),
                 'update_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             })
+        
+        etf_data = [etf for etf in etf_data if etf['premium_rate'] < 50]
         
         etf_data.sort(key=lambda x: x['premium_rate'], reverse=True)
         
