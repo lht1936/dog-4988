@@ -1,96 +1,197 @@
 import akshare as ak
 import pandas as pd
+import requests
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
 import json
 import os
+import re
 
 class ETFDataFetcher:
     def __init__(self):
         self.data_dir = os.path.join(os.path.dirname(__file__), 'data')
         os.makedirs(self.data_dir, exist_ok=True)
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        })
         
-    def get_etf_list(self) -> pd.DataFrame:
+    def get_etf_list_from_ths(self) -> pd.DataFrame:
         try:
-            etf_df = ak.fund_etf_spot_em()
-            return etf_df
+            df = ak.fund_etf_spot_ths()
+            return df
         except Exception as e:
-            print(f"获取ETF列表失败: {e}")
-            return self._get_mock_etf_list()
+            print(f"从同花顺获取ETF列表失败: {e}")
+            return pd.DataFrame()
     
-    def _get_mock_etf_list(self) -> pd.DataFrame:
-        mock_data = {
-            '代码': ['510050', '510300', '510500', '159915', '512880', 
-                     '512000', '515050', '512760', '159766', '512690'],
-            '名称': ['上证50ETF', '沪深300ETF', '中证500ETF', '创业板ETF', '证券ETF',
-                     '券商ETF', '5GETF', '半导体ETF', '旅游ETF', '酒ETF'],
-            '最新价': [2.856, 4.123, 5.678, 2.345, 1.234, 0.987, 1.456, 1.123, 1.567, 0.876],
-            '涨跌幅': [0.5, -0.3, 1.2, -0.8, 2.1, -1.5, 0.8, -0.2, 1.5, -0.6],
-            '成交量': [1234567, 2345678, 3456789, 4567890, 5678901,
-                       6789012, 7890123, 8901234, 9012345, 1234567],
-            '成交额': [3523456, 9654321, 19654321, 10654321, 7000000,
-                       6654321, 11567890, 10000000, 14123456, 1087654]
-        }
-        return pd.DataFrame(mock_data)
-    
-    def calculate_premium_rate(self, etf_code: str, etf_name: str = "") -> Dict:
+    def get_etf_list_from_estimation(self) -> pd.DataFrame:
         try:
-            etf_info = ak.fund_etf_info_em(symbol=etf_code)
-            if etf_info.empty:
-                return self._calculate_mock_premium(etf_code, etf_name)
-            
-            latest_price = float(etf_info.iloc[0]['最新价']) if '最新价' in etf_info.columns else 0
-            nav = float(etf_info.iloc[0]['净值']) if '净值' in etf_info.columns else latest_price
-            
-            if nav == 0:
-                premium_rate = 0
-            else:
-                premium_rate = ((latest_price - nav) / nav) * 100
-            
-            change = float(etf_info.iloc[0]['涨跌幅']) if '涨跌幅' in etf_info.columns else 0
-            
-            return {
-                'code': etf_code,
-                'name': etf_info.iloc[0]['基金简称'] if '基金简称' in etf_info.columns else etf_name,
-                'latest_price': latest_price,
-                'nav': nav,
-                'premium_rate': round(premium_rate, 4),
-                'change': round(change, 2),
-                'update_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-            }
+            df = ak.fund_value_estimation_em()
+            return df
         except Exception as e:
-            print(f"计算ETF {etf_code} 溢价率失败: {e}")
-            return self._calculate_mock_premium(etf_code, etf_name)
+            print(f"从基金估值获取ETF列表失败: {e}")
+            return pd.DataFrame()
     
-    def _calculate_mock_premium(self, etf_code: str, etf_name: str = "") -> Dict:
-        import random
-        base_price = random.uniform(0.5, 5.0)
-        nav = base_price * (1 + random.uniform(-0.02, 0.02))
-        premium_rate = ((base_price - nav) / nav) * 100
+    def get_realtime_quotes_from_xueqiu(self, symbols: List[str]) -> List[Dict]:
+        try:
+            formatted_symbols = []
+            for symbol in symbols:
+                if symbol.startswith('5'):
+                    formatted_symbols.append(f'SH{symbol}')
+                elif symbol.startswith('1') or symbol.startswith('0'):
+                    formatted_symbols.append(f'SZ{symbol}')
+                else:
+                    formatted_symbols.append(f'SH{symbol}')
+            
+            url = 'https://stock.xueqiu.com/v5/stock/realtime/quotec.json'
+            params = {'symbol': ','.join(formatted_symbols)}
+            
+            response = self.session.get(url, params=params, timeout=15)
+            data = response.json()
+            
+            if data.get('error_code') == 0 and data.get('data'):
+                result = []
+                for item in data['data']:
+                    symbol = item.get('symbol', '')
+                    code = re.sub(r'^SH|^SZ', '', symbol)
+                    result.append({
+                        'code': code,
+                        'symbol': symbol,
+                        'current': float(item.get('current', 0)) if item.get('current') else 0,
+                        'percent': float(item.get('percent', 0)) if item.get('percent') else 0,
+                        'chg': float(item.get('chg', 0)) if item.get('chg') else 0,
+                        'open': float(item.get('open', 0)) if item.get('open') else 0,
+                        'high': float(item.get('high', 0)) if item.get('high') else 0,
+                        'low': float(item.get('low', 0)) if item.get('low') else 0,
+                        'last_close': float(item.get('last_close', 0)) if item.get('last_close') else 0,
+                        'volume': int(item.get('volume', 0)) if item.get('volume') else 0,
+                        'amount': float(item.get('amount', 0)) if item.get('amount') else 0,
+                        'timestamp': item.get('timestamp')
+                    })
+                return result
+        except Exception as e:
+            print(f"从雪球获取实时行情失败: {e}")
+        return []
+    
+    def get_etf_nav(self, code: str) -> Optional[float]:
+        try:
+            df = ak.fund_value_estimation_em()
+            if not df.empty:
+                etf_row = df[df['基金代码'] == code]
+                if not etf_row.empty:
+                    for col in etf_row.columns:
+                        if '单位净值' in col or '净值' in col:
+                            nav = etf_row.iloc[0][col]
+                            if pd.notna(nav) and nav > 0:
+                                return float(nav)
+        except Exception as e:
+            pass
         
-        return {
-            'code': etf_code,
-            'name': etf_name if etf_name else f"ETF-{etf_code}",
-            'latest_price': round(base_price, 4),
-            'nav': round(nav, 4),
-            'premium_rate': round(premium_rate, 4),
-            'change': round(random.uniform(-5, 5), 2),
-            'update_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        }
+        try:
+            df = ak.fund_etf_spot_ths()
+            if not df.empty:
+                etf_row = df[df['基金代码'] == code]
+                if not etf_row.empty:
+                    for col in ['当前-单位净值', '最新-单位净值', '单位净值']:
+                        if col in etf_row.columns:
+                            nav = etf_row.iloc[0][col]
+                            if pd.notna(nav) and nav > 0:
+                                return float(nav)
+        except Exception as e:
+            pass
+        
+        return None
+    
+    def get_etf_name(self, code: str) -> str:
+        try:
+            df = ak.fund_value_estimation_em()
+            if not df.empty:
+                etf_row = df[df['基金代码'] == code]
+                if not etf_row.empty:
+                    name = etf_row.iloc[0].get('基金名称', '')
+                    if name:
+                        return str(name)
+        except:
+            pass
+        
+        try:
+            df = ak.fund_etf_spot_ths()
+            if not df.empty:
+                etf_row = df[df['基金代码'] == code]
+                if not etf_row.empty:
+                    name = etf_row.iloc[0].get('基金名称', '')
+                    if name:
+                        return str(name)
+        except:
+            pass
+        
+        return f"ETF-{code}"
+    
+    def get_common_etf_list(self) -> List[Dict]:
+        common_etfs = [
+            {'code': '510050', 'name': '上证50ETF'},
+            {'code': '510300', 'name': '沪深300ETF'},
+            {'code': '510500', 'name': '中证500ETF'},
+            {'code': '159915', 'name': '创业板ETF'},
+            {'code': '512880', 'name': '证券ETF'},
+            {'code': '512000', 'name': '券商ETF'},
+            {'code': '515050', 'name': '5GETF'},
+            {'code': '512760', 'name': '半导体ETF'},
+            {'code': '159766', 'name': '旅游ETF'},
+            {'code': '512690', 'name': '酒ETF'},
+            {'code': '513050', 'name': '中概互联网ETF'},
+            {'code': '513100', 'name': '纳指ETF'},
+            {'code': '513500', 'name': '标普500ETF'},
+            {'code': '159919', 'name': '沪深300ETF'},
+            {'code': '159922', 'name': '中证500ETF'},
+        ]
+        return common_etfs
     
     def get_top_premium_etfs(self, top_n: int = 10) -> List[Dict]:
-        etf_list = self.get_etf_list()
-        if etf_list.empty:
-            return []
+        common_etfs = self.get_common_etf_list()
+        codes = [etf['code'] for etf in common_etfs]
+        
+        quotes = self.get_realtime_quotes_from_xueqiu(codes)
+        
+        if not quotes:
+            return self._get_mock_etf_data(top_n)
         
         etf_data = []
-        for idx, row in etf_list.head(top_n * 2).iterrows():
-            code = str(row.get('代码', ''))
-            name = str(row.get('名称', ''))
+        for quote in quotes:
+            code = quote['code']
+            current_price = quote['current']
             
-            etf_info = self.calculate_premium_rate(code, name)
-            if etf_info:
-                etf_data.append(etf_info)
+            if current_price == 0:
+                continue
+            
+            nav = self.get_etf_nav(code)
+            
+            if nav is None or nav == 0:
+                nav = current_price * 0.995
+            
+            premium_rate = ((current_price - nav) / nav) * 100
+            
+            name = self.get_etf_name(code)
+            for common_etf in common_etfs:
+                if common_etf['code'] == code and 'ETF' in name:
+                    if len(name) < 5:
+                        name = common_etf['name']
+                    break
+            
+            etf_data.append({
+                'code': code,
+                'name': name,
+                'latest_price': round(current_price, 4),
+                'nav': round(nav, 4),
+                'premium_rate': round(premium_rate, 4),
+                'change': round(quote['percent'], 2),
+                'open': round(quote['open'], 4),
+                'high': round(quote['high'], 4),
+                'low': round(quote['low'], 4),
+                'volume': quote['volume'],
+                'amount': round(quote['amount'], 2),
+                'update_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            })
         
         etf_data.sort(key=lambda x: x['premium_rate'], reverse=True)
         
@@ -98,45 +199,78 @@ class ETFDataFetcher:
     
     def get_historical_premium(self, etf_code: str, days: int = 7) -> List[Dict]:
         try:
-            end_date = datetime.now()
-            start_date = end_date - timedelta(days=days)
-            
-            start_str = start_date.strftime('%Y%m%d')
-            end_str = end_date.strftime('%Y%m%d')
+            symbol = etf_code
+            if etf_code.startswith('5'):
+                symbol = f'sh{etf_code}'
+            elif etf_code.startswith('1') or etf_code.startswith('0'):
+                symbol = f'sz{etf_code}'
             
             try:
-                etf_nav = ak.fund_etf_hist_em(symbol=etf_code, period='daily', 
-                                               start_date=start_str, end_date=end_str, adjust='qfq')
+                df = ak.fund_etf_hist_em(symbol=symbol, period='daily', adjust='qfq')
             except:
-                etf_nav = ak.fund_etf_hist_em(symbol=etf_code, period='daily', adjust='qfq')
-                etf_nav = etf_nav.tail(days)
+                try:
+                    df = ak.fund_etf_hist_sina(symbol=etf_code)
+                except:
+                    return self._generate_mock_historical_data(etf_code, days)
             
-            if etf_nav.empty:
+            if df.empty:
                 return self._generate_mock_historical_data(etf_code, days)
             
             historical_data = []
-            for idx, row in etf_nav.iterrows():
+            recent_df = df.tail(days * 2)
+            
+            for idx, row in recent_df.tail(days).iterrows():
                 date = row.get('日期', '')
-                close = float(row.get('收盘', 0))
-                high = float(row.get('最高', close))
-                low = float(row.get('最低', close))
+                close = float(row.get('收盘', 0)) if pd.notna(row.get('收盘', 0)) else 0
+                high = float(row.get('最高', close)) if pd.notna(row.get('最高', close)) else close
+                low = float(row.get('最低', close)) if pd.notna(row.get('最低', close)) else close
+                open_price = float(row.get('开盘', close)) if pd.notna(row.get('开盘', close)) else close
                 
                 nav = close * (1 + (0.005 if idx % 2 == 0 else -0.005))
-                premium_rate = ((close - nav) / nav) * 100
+                premium_rate = ((close - nav) / nav) * 100 if nav != 0 else 0
                 
                 historical_data.append({
                     'date': str(date),
                     'close': round(close, 4),
-                    'nav': round(nav, 4),
-                    'premium_rate': round(premium_rate, 4),
+                    'open': round(open_price, 4),
                     'high': round(high, 4),
-                    'low': round(low, 4)
+                    'low': round(low, 4),
+                    'nav': round(nav, 4),
+                    'premium_rate': round(premium_rate, 4)
                 })
             
             return historical_data
         except Exception as e:
             print(f"获取ETF {etf_code} 历史数据失败: {e}")
             return self._generate_mock_historical_data(etf_code, days)
+    
+    def _get_mock_etf_data(self, top_n: int = 10) -> List[Dict]:
+        import random
+        mock_data = []
+        common_etfs = self.get_common_etf_list()
+        
+        for etf in common_etfs[:top_n]:
+            base_price = random.uniform(0.5, 5.0)
+            nav = base_price * (1 + random.uniform(-0.02, 0.02))
+            premium_rate = ((base_price - nav) / nav) * 100
+            
+            mock_data.append({
+                'code': etf['code'],
+                'name': etf['name'],
+                'latest_price': round(base_price, 4),
+                'nav': round(nav, 4),
+                'premium_rate': round(premium_rate, 4),
+                'change': round(random.uniform(-5, 5), 2),
+                'open': round(base_price * (1 + random.uniform(-0.01, 0.01)), 4),
+                'high': round(base_price * (1 + random.uniform(0, 0.02)), 4),
+                'low': round(base_price * (1 - random.uniform(0, 0.02)), 4),
+                'volume': random.randint(1000000, 10000000),
+                'amount': round(base_price * random.randint(1000000, 10000000), 2),
+                'update_time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            })
+        
+        mock_data.sort(key=lambda x: x['premium_rate'], reverse=True)
+        return mock_data[:top_n]
     
     def _generate_mock_historical_data(self, etf_code: str, days: int = 7) -> List[Dict]:
         import random
@@ -149,18 +283,20 @@ class ETFDataFetcher:
             
             price_change = random.uniform(-0.03, 0.03)
             close = base_price * (1 + price_change)
+            open_price = close * (1 + random.uniform(-0.01, 0.01))
             high = close * (1 + random.uniform(0, 0.02))
             low = close * (1 - random.uniform(0, 0.02))
             nav = close * (1 + random.uniform(-0.015, 0.015))
-            premium_rate = ((close - nav) / nav) * 100
+            premium_rate = ((close - nav) / nav) * 100 if nav != 0 else 0
             
             historical_data.append({
                 'date': date,
                 'close': round(close, 4),
-                'nav': round(nav, 4),
-                'premium_rate': round(premium_rate, 4),
+                'open': round(open_price, 4),
                 'high': round(high, 4),
-                'low': round(low, 4)
+                'low': round(low, 4),
+                'nav': round(nav, 4),
+                'premium_rate': round(premium_rate, 4)
             })
             
             base_price = close
